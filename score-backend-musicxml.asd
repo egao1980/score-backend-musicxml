@@ -1,7 +1,7 @@
 (defsystem "score-backend-musicxml"
   :version "0.1.1"
   :description "MusicXML 4.0 (.musicxml, .mxl) reader and writer for score-protocol"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "score-protocol" "0.1.0") (:version "music-theory" "0.5.1")
                "fset" "xml-protocol" "xml-backend-native" "serdes-protocol"
