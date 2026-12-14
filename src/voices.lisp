@@ -41,6 +41,10 @@
 ;;;; ARTICULATIONS and BREATH-MARK without ids, and no lyrics. A TIE on a copied
 ;;;; unison note is copied (no id) when its END's event was split in the same
 ;;;; way, ending on that event's L counterpart; otherwise the copy has no tie.
+;;;; After the split a tie ends in its own voice (#5): a tie given to L whose
+;;;; END is a unison note ends on that note's L copy; a tie on a unison note
+;;;; whose END is a chord note given to L moves (with its id) to the L copy, and
+;;;; U's note keeps no tie.
 ;;;; Spanners are unchanged (they stay on U's events).
 ;;;; A guess has CONFIDENCE 1/2 and PROVENANCE (make-provenance :source :musicxml
 ;;;; :backend "score-backend-musicxml"). After the new score is built (so with
@@ -99,9 +103,21 @@ without ids, as a plist."
         for value = (%get event key)
         when value nconc (list key (%without-ids value))))
 
-(defun %split-event (event split counterparts)
+(defun %chord-high (notes)
+  "The highest of the chord-note forms NOTES (file header: PITCH-MIDI, then
+PITCH-DIATONIC-INDEX, then chord order)."
+  (car (last (stable-sort (copy-list notes) #'%pitch< :key (lambda (n) (%get n :pitch))))))
+
+(defun %own-tie (tie counterparts)
+  "The tie form TIE ending on its END's unison copy when COUNTERPARTS has one,
+else TIE."
+  (let ((copy (and tie (gethash (%get tie :end) counterparts))))
+    (if copy (%put tie :end copy) tie)))
+
+(defun %split-event (event split counterparts lower-ids)
   "(values upper lower): the events the event form EVENT gives U and L (file
-header). COUNTERPARTS maps a unison-copied note event's id to its copy's handle."
+header). COUNTERPARTS maps a unison-copied note event's id to its copy's handle;
+LOWER-IDS holds the ids of the chord notes given to L."
   (let ((id (%get event :id))
         (shared (loop for key in '(:duration :tuplet :grace)
                       for value = (%get event key)
@@ -109,28 +125,33 @@ header). COUNTERPARTS maps a unison-copied note event's id to its copy's handle.
     (ecase (car event)
       (:chord
        (let* ((notes (%get event :notes))
-                     (sorted (stable-sort (copy-list notes) #'%pitch< :key (lambda (n) (%get n :pitch))))
-                     (high (car (last sorted)))
-                     (low (first sorted))
-                     (three (> (length notes) 2))
-                     (upper (append (list :note :id id :pitch (%get high :pitch)
-                                          :accidental (%get high :accidental) :tie (%get high :tie))
-                                    shared
-                                    (loop for key in '(:articulations :fermata :breath-mark :dynamic :lyrics
-                                                       :provenance :confidence)
-                                          for value = (%get event key)
-                                          when value nconc (list key value))))
-                     (lower (if three
-                                (let ((handle (%new-handle)))
-                                  (setf (gethash handle (%split-guesses split)) "chord split")
-                                  (%guess (append (list :chord :id handle :notes (remove high notes :count 1))
-                                                  shared (%mark-copies event))))
-                                (append (list :note :id (%get low :id) :pitch (%get low :pitch)
-                                              :accidental (%get low :accidental) :tie (%get low :tie))
-                                        shared (%mark-copies event)
-                                        (loop for key in '(:provenance :confidence)
-                                              for value = (%get low key)
-                                              when value nconc (list key value))))))
+              (sorted (stable-sort (copy-list notes) #'%pitch< :key (lambda (n) (%get n :pitch))))
+              (high (car (last sorted)))
+              (low (first sorted))
+              (three (> (length notes) 2))
+              (upper (append (list :note :id id :pitch (%get high :pitch)
+                                   :accidental (%get high :accidental) :tie (%get high :tie))
+                             shared
+                             (loop for key in '(:articulations :fermata :breath-mark :dynamic :lyrics
+                                                :provenance :confidence)
+                                   for value = (%get event key)
+                                   when value nconc (list key value))))
+              (lower (if three
+                         (let ((handle (%new-handle)))
+                           (setf (gethash handle (%split-guesses split)) "chord split")
+                           (%guess (append (list :chord :id handle
+                                                 :notes (mapcar (lambda (n)
+                                                                  (let ((tie (%get n :tie)))
+                                                                    (if tie (%put n :tie (%own-tie tie counterparts)) n)))
+                                                                (remove high notes :count 1)))
+                                           shared (%mark-copies event))))
+                         (append (list :note :id (%get low :id) :pitch (%get low :pitch)
+                                       :accidental (%get low :accidental)
+                                       :tie (%own-tie (%get low :tie) counterparts))
+                                 shared (%mark-copies event)
+                                 (loop for key in '(:provenance :confidence)
+                                       for value = (%get low key)
+                                       when value nconc (list key value))))))
          (setf (gethash (%get high :id) (%split-upper split)) id)
          (when three
            (setf (gethash id (%split-guesses split)) "chord split"))
@@ -138,11 +159,13 @@ header). COUNTERPARTS maps a unison-copied note event's id to its copy's handle.
       (:note
        (let* ((handle (gethash id counterparts))
               (tie (%get event :tie))
+              (moved (and tie (gethash (%get tie :end) lower-ids)))
               (end (and tie (gethash (%get tie :end) counterparts))))
          (setf (gethash handle (%split-guesses split)) "unison")
-         (values event
+         (values (if moved (%put event :tie nil) event)
                  (%guess (%put (%put (%put (%without-ids event) :lyrics nil) :id handle)
-                               :tie (and end (list :tie :end end)))))))
+                               :tie (cond (moved tie)
+                                          (end (list :tie :end end))))))))
       (:rest
        (values event (%put (%without-ids event) :lyrics nil))))))
 
@@ -173,16 +196,20 @@ part order, when the staff splits (file header); a new L has original NIL."
              (lower-measures (if lower (%get lower :measures) (make-list measure-count)))
              (splits (%split-measures upper-measures lower-measures)))
         (when splits
-          (let ((counterparts (make-hash-table :test 'equal)))
+          (let ((counterparts (make-hash-table :test 'equal))
+                (lower-ids (make-hash-table :test 'equal)))
             (dolist (j splits)
               (dolist (event (nth j upper-measures))
-                (when (eq (car event) :note)
-                  (setf (gethash (%get event :id) counterparts) (%new-handle)))))
+                (case (car event)
+                  (:note (setf (gethash (%get event :id) counterparts) (%new-handle)))
+                  (:chord (let ((notes (%get event :notes)))
+                            (dolist (note (remove (%chord-high notes) notes :count 1))
+                              (setf (gethash (%get note :id) lower-ids) t)))))))
             (let ((new-upper (copy-list upper-measures))
                   (new-lower (copy-list lower-measures)))
               (dolist (j splits)
                 (let ((pairs (mapcar (lambda (event)
-                                       (multiple-value-list (%split-event event split counterparts)))
+                                       (multiple-value-list (%split-event event split counterparts lower-ids)))
                                      (nth j upper-measures))))
                   (setf (nth j new-upper) (mapcar #'first pairs)
                         (nth j new-lower) (mapcar #'second pairs))))

@@ -211,3 +211,54 @@ on D4 in soprano and alto, tied across the barline; bar 4 is one unison."
   (testing "a staff with no chord isn't split, whatever its measures hold"
     (let ((s (read-snippet (list (cat (n "C4" 2) (n "D4" 2)) (n :rest 4) (n "E4" 4)))))
       (ok (score-equal (split-voices s) s)))))
+
+;;; Ties between a chord's lower note and a unison (#5) -----------------------------------
+
+(defun tied (type)
+  "The <tie> and <notations><tied> strings of a TYPE (\"start\" or \"stop\") tie."
+  (list (format nil "<tie type=~S/>" type) (nots (format nil "<tied type=~S/>" type))))
+
+(defun tie-end-id (event)
+  (let ((tie (note-tie event))) (and tie (tie-end tie))))
+
+(deftest split-ties-end-in-their-own-voice
+  (testing "a chord's lower note tied into a unison ends on the lower voice's copy"
+    (let* ((s (read-snippet (list (cat (n "D4" 2 (first (tied "start")) (v 1) (second (tied "start")))
+                                       (cn "F#4" 2 (v 1))
+                                       (n "D4" 2 (first (tied "stop")) (v 1) (second (tied "stop")))))
+                            :split-voices :auto))
+           (upper (measure-events s 0 0 0))
+           (lower (measure-events s 0 1 0)))
+      (ok (equal (mapcar #'note-names lower) '(("D4") ("D4"))))
+      (ok (equal (tie-end-id (first lower)) (element-id (second lower))))
+      (ok (null (tie-end-id (first upper))))
+      (ok (null (check-score s)))))
+  (testing "a unison tied into a chord's lower note: the tie moves to the lower voice's copy"
+    (let* ((s (read-snippet (list (cat (n "D4" 2 (first (tied "start")) (v 1) (second (tied "start")))
+                                       (n "D4" 2 (first (tied "stop")) (v 1) (second (tied "stop")))
+                                       (cn "F#4" 2 (v 1))))
+                            :split-voices :auto))
+           (upper (measure-events s 0 0 0))
+           (lower (measure-events s 0 1 0)))
+      (ok (equal (mapcar #'note-names upper) '(("D4") ("F#4"))))
+      (ok (null (tie-end-id (first upper))))
+      (ok (equal (tie-end-id (first lower)) (element-id (second lower))))
+      (ok (null (check-score s)))))
+  (testing "the same with a three-note chord: the tie ends on the lower chord's note"
+    (let* ((s (read-snippet (list (cat (n "D4" 2 (first (tied "start")) (v 1) (second (tied "start")))
+                                       (n "D4" 2 (first (tied "stop")) (v 1) (second (tied "stop")))
+                                       (cn "F#4" 2 (v 1)) (cn "A4" 2 (v 1))))
+                            :split-voices :auto))
+           (lower (measure-events s 0 1 0)))
+      (ok (null (tie-end-id (first (measure-events s 0 0 0)))))
+      (ok (equal (tie-end-id (first lower))
+                 (element-id (first (chord-event-notes (second lower))))))
+      (ok (null (check-score s)))))
+  (testing "a three-note chord's lower note tied into a unison ends on the lower voice's copy"
+    (let* ((s (read-snippet (list (cat (n "D4" 2 (first (tied "start")) (v 1) (second (tied "start")))
+                                       (cn "F#4" 2 (v 1)) (cn "A4" 2 (v 1))
+                                       (n "D4" 2 (first (tied "stop")) (v 1) (second (tied "stop")))))
+                            :split-voices :auto))
+           (lower (measure-events s 0 1 0)))
+      (ok (equal (tie-end-id (first (chord-event-notes (first lower)))) (element-id (second lower))))
+      (ok (null (check-score s))))))

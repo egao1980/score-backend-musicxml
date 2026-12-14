@@ -1,5 +1,5 @@
 (defsystem "score-backend-musicxml"
-  :version "0.1.1"
+  :version "0.1.2"
   :description "MusicXML 4.0 (.musicxml, .mxl) reader and writer for score-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
