@@ -20,7 +20,8 @@
   :in-order-to ((test-op (test-op "score-backend-musicxml/tests"))))
 
 (defsystem "score-backend-musicxml/tests"
-  :depends-on ("score-backend-musicxml" (:version "rove" "0.11.1") "process-backend-uiop")
+  :depends-on ("score-backend-musicxml" (:version "rove" "0.15.1")
+               (:version "rove-fixtures" "0.1.2") "process-backend-uiop")
   :pathname "tests"
   :serial t
   :components ((:file "package")
